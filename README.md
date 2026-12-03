@@ -1,0 +1,32 @@
+# Aspose.Imaging FOSS for Rust
+
+A staged Rust port of the Aspose.Imaging.Foss image header library. The reference is C# revision [0f8899ff](https://github.com/aspose-imaging-foss/Aspose.Imaging.Foss/tree/0f8899ff8372f6fd5b0d374a1c6b532b7c4cf92f).
+
+## Current API
+
+`detect_format(&[u8]) -> ImageFormat` identifies 14 formats using up to 132 bytes from the start of the slice. APNG is reported as PNG. Unrecognized input returns `ImageFormat::Unknown`. Detection uses the Rust standard library and allocates no memory on the heap.
+
+```rust
+use aspose_imaging_foss::{detect_format, ImageFormat};
+
+assert_eq!(detect_format(b"GIF89a"), ImageFormat::Gif);
+```
+
+Run `cargo test --locked` to test detection, truncated headers, overlapping signatures and the documentation example.
+
+## Porting milestones
+
+Each stage is reviewed separately. Metadata stages use the C# implementation as the reference for missing fields and partially readable headers.
+
+| Stage | Deliverable | Acceptance check |
+| --- | --- | --- |
+| 1. Format detection (complete) | Cargo library, public format enum and byte-slice detector for all 14 formats | Match C# on signatures, prefixes, ambiguous inputs and ISO brand boundaries. |
+| 2. Fixed-layout metadata | In-memory probe and image info for BMP, ICO, PSD, EMF and WMF | Match dimensions, bit depth, counts and unavailable fields across header variants. |
+| 3. JPEG and PNG/APNG | JPEG frame headers and PNG chunks | Verify progressive JPEG, deferred height, static PNG and APNG frame counts. |
+| 4. GIF and WebP | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
+| 5. TIFF and DjVu | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
+| 6. DICOM | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
+| 7. AVIF and HEIC | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
+| 8. Synchronous I/O | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
+| 9. Asynchronous I/O | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
+| 10. Release verification | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |
