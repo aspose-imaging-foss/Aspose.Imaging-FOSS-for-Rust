@@ -1,4 +1,7 @@
-//! Detect image formats from their binary headers.
+//! Identify image formats and read metadata from their binary headers.
+
+mod probe;
+pub use probe::{probe, ImageInfo};
 
 /// A recognized image container. APNG uses the PNG signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

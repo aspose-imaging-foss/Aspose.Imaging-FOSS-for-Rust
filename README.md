@@ -14,6 +14,16 @@ assert_eq!(detect_format(b"GIF89a"), ImageFormat::Gif);
 
 Run `cargo test --locked` to test detection, truncated headers, overlapping signatures and the documentation example.
 
+`probe(&[u8]) -> ImageInfo` returns the detected format together with optional `width`, `height`, `bit_depth` and `frame_count` fields. Metadata is available for the following formats. Other recognized formats currently return their format with all four numeric fields set to `None`.
+
+| Format | Metadata |
+| --- | --- |
+| BMP | Dimensions, bit count and one frame. Supports OS/2 core headers and top-down bitmaps. |
+| ICO | First entry dimensions and bit depth, plus the declared image count. A zero dimension byte represents 256 pixels. |
+| PSD | Dimensions, bits per channel and one frame. |
+| EMF | Dimensions from inclusive device bounds and one frame. |
+| WMF | Placeable headers give dimensions at 96 DPI and one frame when units per inch is nonzero. Standard headers report the format only. |
+
 ## Porting milestones
 
 Each stage is reviewed separately. Metadata stages use the C# implementation as the reference for missing fields and partially readable headers.
@@ -21,7 +31,7 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | Stage | Deliverable | Acceptance check |
 | --- | --- | --- |
 | 1. Format detection (complete) | Cargo library, public format enum and byte-slice detector for all 14 formats | Match C# on signatures, prefixes, ambiguous inputs and ISO brand boundaries. |
-| 2. Fixed-layout metadata | In-memory probe and image info for BMP, ICO, PSD, EMF and WMF | Match dimensions, bit depth, counts and unavailable fields across header variants. |
+| 2. Fixed-layout metadata (complete) | In-memory probe and image info for BMP, ICO, PSD, EMF and WMF | Match dimensions, bit depth, counts and unavailable fields across header variants. |
 | 3. JPEG and PNG/APNG | JPEG frame headers and PNG chunks | Verify progressive JPEG, deferred height, static PNG and APNG frame counts. |
 | 4. GIF and WebP | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
 | 5. TIFF and DjVu | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
