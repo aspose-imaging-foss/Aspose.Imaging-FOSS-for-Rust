@@ -1,5 +1,7 @@
 mod animation;
+mod djvu;
 mod photos;
+mod tiff;
 
 use crate::{detect_format, ImageFormat};
 
@@ -45,6 +47,8 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         frame_count: None,
     };
     match info.format {
+        ImageFormat::Tiff => tiff::tiff(data, &mut info),
+        ImageFormat::DjVu => djvu::djvu(data, &mut info),
         ImageFormat::Gif => animation::gif(data, &mut info),
         ImageFormat::WebP => animation::webp(data, &mut info),
         ImageFormat::Jpeg => photos::jpeg(data, &mut info),
