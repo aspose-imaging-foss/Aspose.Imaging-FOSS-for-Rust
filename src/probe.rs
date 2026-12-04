@@ -1,4 +1,5 @@
 mod animation;
+mod dicom;
 mod djvu;
 mod photos;
 mod tiff;
@@ -30,6 +31,29 @@ fn four_bytes(data: &[u8], pos: usize) -> [u8; 4] {
     [data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]
 }
 
+#[derive(Clone, Copy)]
+enum ByteOrder {
+    Little,
+    Big,
+}
+
+impl ByteOrder {
+    fn u16(self, bytes: &[u8]) -> u16 {
+        let pair = [bytes[0], bytes[1]];
+        match self {
+            Self::Little => u16::from_le_bytes(pair),
+            Self::Big => u16::from_be_bytes(pair),
+        }
+    }
+
+    fn u32(self, bytes: &[u8]) -> u32 {
+        match self {
+            Self::Little => u32::from_le_bytes(four_bytes(bytes, 0)),
+            Self::Big => u32::from_be_bytes(four_bytes(bytes, 0)),
+        }
+    }
+}
+
 /// Read dimensions, bit depth and frame count when available from a supported header.
 ///
 /// ```
@@ -47,6 +71,7 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         frame_count: None,
     };
     match info.format {
+        ImageFormat::Dicom => dicom::dicom(data, &mut info),
         ImageFormat::Tiff => tiff::tiff(data, &mut info),
         ImageFormat::DjVu => djvu::djvu(data, &mut info),
         ImageFormat::Gif => animation::gif(data, &mut info),

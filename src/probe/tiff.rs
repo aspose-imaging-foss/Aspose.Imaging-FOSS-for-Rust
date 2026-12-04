@@ -1,30 +1,9 @@
-use super::{four_bytes, positive, ImageInfo};
+use super::{positive, ByteOrder, ImageInfo};
 use std::collections::HashSet;
 
 const MAX_IFDS: u32 = 65_536;
 
-#[derive(Clone, Copy)]
-enum ByteOrder {
-    Little,
-    Big,
-}
-
 impl ByteOrder {
-    fn u16(self, bytes: &[u8]) -> u16 {
-        let pair = [bytes[0], bytes[1]];
-        match self {
-            Self::Little => u16::from_le_bytes(pair),
-            Self::Big => u16::from_be_bytes(pair),
-        }
-    }
-
-    fn u32(self, bytes: &[u8]) -> u32 {
-        match self {
-            Self::Little => u32::from_le_bytes(four_bytes(bytes, 0)),
-            Self::Big => u32::from_be_bytes(four_bytes(bytes, 0)),
-        }
-    }
-
     fn first_value(self, data: &[u8], entry: &[u8]) -> Option<u32> {
         let size = match self.u16(&entry[2..]) {
             3 => 2,

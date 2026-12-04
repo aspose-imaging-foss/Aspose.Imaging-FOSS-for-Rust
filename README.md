@@ -22,6 +22,7 @@ Run `cargo test --locked` to test detection, truncated headers, overlapping sign
 | PNG/APNG | Dimensions and bit depth from IHDR. A complete acTL before the first IDAT supplies the declared frame count. Reaching IDAT first indicates one frame. |
 | GIF | Logical screen dimensions and the count of complete image descriptors encountered. A descriptor counts even when its image data is truncated. |
 | WebP | Dimensions from VP8, VP8L or VP8X. Static images report one frame. Animated WebP reports a count when the declared RIFF is complete and contains a valid animation header and frame chunks. |
+| DICOM | Columns, Rows and Bits Allocated from Part 10 data sets. Supports implicit VR little endian and explicit VR in both byte orders. Scanning stops at Pixel Data or an undefined-length element. Frame count is unknown. |
 | TIFF | Dimensions and bits per sample from the first image directory in either byte order. The page count follows distinct directory offsets, up to 65,536. |
 | DjVu | Page dimensions from an INFO chunk. Single-page files report one page. Complete bundled documents count embedded DJVU pages, excluding shared dictionaries and thumbnails. Indirect documents leave the count unknown. |
 | BMP | Dimensions, bit count and one frame. Supports OS/2 core headers and top-down bitmaps. |
@@ -41,7 +42,7 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 3. JPEG and PNG/APNG (complete) | JPEG frame headers and PNG chunks | Verify progressive JPEG, deferred height, static PNG and APNG frame counts. |
 | 4. GIF and WebP (complete) | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
 | 5. TIFF and DjVu (complete) | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
-| 6. DICOM | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
+| 6. DICOM (complete) | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
 | 7. AVIF and HEIC | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
 | 8. Synchronous I/O | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
 | 9. Asynchronous I/O | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
