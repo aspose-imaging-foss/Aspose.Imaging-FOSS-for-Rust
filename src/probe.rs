@@ -1,3 +1,5 @@
+mod photos;
+
 use crate::{detect_format, ImageFormat};
 
 /// Image header metadata. Each numeric field is independently optional.
@@ -42,6 +44,8 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         frame_count: None,
     };
     match info.format {
+        ImageFormat::Jpeg => photos::jpeg(data, &mut info),
+        ImageFormat::Png => photos::png(data, &mut info),
         // Detection already validated the complete little-endian DIB size at 14.
         ImageFormat::Bmp if data[14] == 12 && data.len() >= 26 => {
             info.width = positive(le_u16(data, 18).into());
