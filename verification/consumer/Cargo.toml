@@ -1,0 +1,12 @@
+[package]
+name = "imaging-package-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+async = ["aspose-imaging-foss/async", "dep:tokio"]
+
+[dependencies]
+aspose-imaging-foss = { path = "../package", default-features = false }
+tokio = { version = "1.39", optional = true, features = ["rt"] }

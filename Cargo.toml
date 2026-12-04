@@ -4,6 +4,8 @@ version = "0.1.0-dev.0"
 edition = "2021"
 license = "MIT"
 description = "Image format detection and header probing in Rust"
+repository = "https://github.com/aspose-imaging-foss/Aspose.Imaging-FOSS-for-Rust"
+include = ["/src/**", "/tests/**", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [features]
 async = ["dep:tokio"]

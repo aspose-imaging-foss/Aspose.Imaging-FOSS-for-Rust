@@ -1,0 +1,38 @@
+name: Verify Rust crate
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the pinned C# reference
+        uses: actions/checkout@v6
+        with:
+          repository: aspose-imaging-foss/Aspose.Imaging.Foss
+          ref: 0f8899ff8372f6fd5b0d374a1c6b532b7c4cf92f
+          path: reference-dotnet
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup override set stable
+      - name: Check formatting and lint
+        run: |
+          cargo fmt --check
+          rustfmt --edition 2021 --check verification/consumer/src/main.rs
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Test both feature configurations
+        run: |
+          cargo test --locked --no-default-features
+          cargo test --locked --features async
+      - name: Verify the packaged crate against C#
+        run: bash verification/check-package.sh reference-dotnet

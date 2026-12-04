@@ -76,6 +76,16 @@ Dropping the future cancels the probe. Dropping it before the first poll leaves 
 
 Run `cargo test --locked --features async` for the async and synchronous APIs, and `cargo test --locked --no-default-features` for the standalone synchronous build.
 
+## Release verification
+
+The GitHub Actions workflow tests the synchronous and async builds, checks formatting and runs Clippy. It then builds a Cargo package and compiles a separate consumer against the unpacked `.crate`. For 7,133 inputs covering all 14 formats and unrecognized data, the consumer compares format detection, dimensions, bit depth and frame count with the pinned C# implementation. It exercises byte slices, paths, seekable readers and forward-only streams.
+
+To run the package check locally, use a clean Rust checkout, stable Rust, the .NET 10 SDK and a local clone of the C# repository containing revision `0f8899ff`.
+
+```sh
+bash verification/check-package.sh ../Aspose.Imaging.Foss
+```
+
 ## Porting milestones
 
 Each stage is reviewed separately. Metadata stages use the C# implementation as the reference for missing fields and partially readable headers.
@@ -91,4 +101,4 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 7. AVIF and HEIC (complete) | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
 | 8. Synchronous I/O (complete) | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
 | 9. Asynchronous I/O (complete) | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
-| 10. Release verification | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |
+| 10. Release verification (complete) | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |
