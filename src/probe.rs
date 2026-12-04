@@ -1,6 +1,7 @@
 mod animation;
 mod dicom;
 mod djvu;
+mod heif;
 mod photos;
 mod tiff;
 
@@ -71,6 +72,7 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         frame_count: None,
     };
     match info.format {
+        ImageFormat::Avif | ImageFormat::Heic => heif::heif(data, &mut info),
         ImageFormat::Dicom => dicom::dicom(data, &mut info),
         ImageFormat::Tiff => tiff::tiff(data, &mut info),
         ImageFormat::DjVu => djvu::djvu(data, &mut info),

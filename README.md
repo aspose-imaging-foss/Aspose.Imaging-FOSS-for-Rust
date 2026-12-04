@@ -14,7 +14,7 @@ assert_eq!(detect_format(b"GIF89a"), ImageFormat::Gif);
 
 Run `cargo test --locked` to test detection, truncated headers, overlapping signatures and the documentation example.
 
-`probe(&[u8]) -> ImageInfo` returns the detected format together with optional `width`, `height`, `bit_depth` and `frame_count` fields. Metadata is available for the following formats. Other recognized formats currently return their format with all four numeric fields set to `None`.
+`probe(&[u8]) -> ImageInfo` returns the detected format together with optional `width`, `height`, `bit_depth` and `frame_count` fields. The table lists the metadata available for each recognized format.
 
 | Format | Metadata |
 | --- | --- |
@@ -22,6 +22,7 @@ Run `cargo test --locked` to test detection, truncated headers, overlapping sign
 | PNG/APNG | Dimensions and bit depth from IHDR. A complete acTL before the first IDAT supplies the declared frame count. Reaching IDAT first indicates one frame. |
 | GIF | Logical screen dimensions and the count of complete image descriptors encountered. A descriptor counts even when its image data is truncated. |
 | WebP | Dimensions from VP8, VP8L or VP8X. Static images report one frame. Animated WebP reports a count when the declared RIFF is complete and contains a valid animation header and frame chunks. |
+| AVIF and HEIC | Dimensions from the primary item’s associated `ispe` property. If that association is unavailable, the largest `ispe` by pixel area supplies the dimensions. Bit depth and frame count are unknown. |
 | DICOM | Columns, Rows and Bits Allocated from Part 10 data sets. Supports implicit VR little endian and explicit VR in both byte orders. Scanning stops at Pixel Data or an undefined-length element. Frame count is unknown. |
 | TIFF | Dimensions and bits per sample from the first image directory in either byte order. The page count follows distinct directory offsets, up to 65,536. |
 | DjVu | Page dimensions from an INFO chunk. Single-page files report one page. Complete bundled documents count embedded DJVU pages, excluding shared dictionaries and thumbnails. Indirect documents leave the count unknown. |
@@ -43,7 +44,7 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 4. GIF and WebP (complete) | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
 | 5. TIFF and DjVu (complete) | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
 | 6. DICOM (complete) | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
-| 7. AVIF and HEIC | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
+| 7. AVIF and HEIC (complete) | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
 | 8. Synchronous I/O | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
 | 9. Asynchronous I/O | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
 | 10. Release verification | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |
