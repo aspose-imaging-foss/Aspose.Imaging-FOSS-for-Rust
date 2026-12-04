@@ -108,13 +108,14 @@ fn file_type(header: &[u8]) -> ImageFormat {
     } else {
         size.min(header.len() as u32) as usize
     };
-    let brands = header.get(16..end).unwrap_or_default();
-    if brands
-        .chunks_exact(4)
-        .any(|brand| matches!(brand, b"avif" | b"avis"))
-    {
-        ImageFormat::Avif
-    } else if matches!(major, b"mif1" | b"mif2") {
+    let mut brands = header.get(16..end).unwrap_or_default();
+    while let Some((brand, rest)) = brands.split_first_chunk::<4>() {
+        if matches!(brand, b"avif" | b"avis") {
+            return ImageFormat::Avif;
+        }
+        brands = rest;
+    }
+    if matches!(major, b"mif1" | b"mif2") {
         ImageFormat::Heic
     } else {
         ImageFormat::Unknown
