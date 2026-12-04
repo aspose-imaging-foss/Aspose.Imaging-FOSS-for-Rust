@@ -32,6 +32,25 @@ Run `cargo test --locked` to test detection, truncated headers, overlapping sign
 | EMF | Dimensions from inclusive device bounds and one frame. |
 | WMF | Placeable headers give dimensions at 96 DPI and one frame when units per inch is nonzero. Standard headers report the format only. |
 
+## Synchronous I/O
+
+| Input | Detect format | Read metadata | Reader behavior |
+| --- | --- | --- | --- |
+| File path | `detect_format_file` | `probe_file` | Opens the file for reading and closes it on return. |
+| `Read + Seek` | `detect_format_seekable` | `probe_seekable` | Starts at offset zero. Probing seeks over payloads and leaves the final position unspecified. |
+| `Read` | `detect_format_reader` | `probe_reader` | Starts at the current position. Detection consumes up to 132 bytes. Probing buffers the remaining input to EOF in memory. |
+
+Each function returns `std::io::Result`. An incomplete image can return partial metadata. Read, seek and file-open errors propagate to the caller. Reader functions borrow the reader.
+
+```rust
+use aspose_imaging_foss::{probe_file, ImageInfo};
+use std::{io, path::Path};
+
+fn metadata(path: &Path) -> io::Result<ImageInfo> {
+    probe_file(path)
+}
+```
+
 ## Porting milestones
 
 Each stage is reviewed separately. Metadata stages use the C# implementation as the reference for missing fields and partially readable headers.
@@ -45,6 +64,6 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 5. TIFF and DjVu (complete) | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
 | 6. DICOM (complete) | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
 | 7. AVIF and HEIC (complete) | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
-| 8. Synchronous I/O | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
+| 8. Synchronous I/O (complete) | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
 | 9. Asynchronous I/O | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
 | 10. Release verification | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |

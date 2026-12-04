@@ -1,35 +1,59 @@
-use super::{positive, ByteOrder::Big, ImageInfo};
+use super::{positive, ByteOrder::Big, ImageInfo, Source};
+
+use std::io;
+use std::ops::Range;
 
 const MAX_PROPERTY_INDEX: usize = 0x7fff;
 const MAX_IPMA_BYTES: usize = 1024 * 1024;
 
 type Dimensions = (u32, u32);
 
-fn boxes(mut bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    std::iter::from_fn(move || {
-        let header = bytes.get(..8)?;
-        let (size, header_len) = match Big.u32(header) {
-            0 => (bytes.len() as u64, 8),
-            1 => {
-                let size = u64::from_be_bytes(bytes.get(8..16)?.try_into().ok()?);
-                (size, 16)
-            }
-            size => (u64::from(size), 8),
-        };
-        if size < header_len as u64 {
-            return None;
-        }
-        let end = size.min(bytes.len() as u64) as usize;
-        let (current, rest) = bytes.split_at(end);
-        bytes = rest;
-        Some((&header[4..], &current[header_len..]))
-    })
+struct IsoBox {
+    kind: [u8; 4],
+    payload: Range<u64>,
 }
 
-fn child<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
-    boxes(bytes)
-        .find(|(id, _)| id == kind)
-        .map(|(_, payload)| payload)
+fn next_box(source: &mut impl Source, region: &mut Range<u64>) -> io::Result<Option<IsoBox>> {
+    let remaining = region.end.saturating_sub(region.start);
+    if remaining < 8 {
+        return Ok(None);
+    }
+    let Some(header) = source.field::<8>(region.start)? else {
+        return Ok(None);
+    };
+    let (size, header_len) = match Big.u32(&header) {
+        0 => (remaining, 8),
+        1 if remaining >= 16 => {
+            let Some(size) = source.field(region.start + 8)? else {
+                return Ok(None);
+            };
+            (u64::from_be_bytes(size), 16)
+        }
+        size => (u64::from(size), 8),
+    };
+    if size < header_len {
+        return Ok(None);
+    }
+    let end = region.start + size.min(remaining);
+    let payload = region.start + header_len..end;
+    region.start = end;
+    Ok(Some(IsoBox {
+        kind: super::four_bytes(&header, 4),
+        payload,
+    }))
+}
+
+fn child(
+    source: &mut impl Source,
+    mut region: Range<u64>,
+    kind: &[u8; 4],
+) -> io::Result<Option<Range<u64>>> {
+    while let Some(child) = next_box(source, &mut region)? {
+        if &child.kind == kind {
+            return Ok(Some(child.payload));
+        }
+    }
+    Ok(None)
 }
 
 fn item_id(version: u8, bytes: &[u8]) -> Option<(u32, &[u8])> {
@@ -42,13 +66,20 @@ fn item_id(version: u8, bytes: &[u8]) -> Option<(u32, &[u8])> {
     }
 }
 
-fn primary_item(meta: &[u8]) -> Option<u32> {
-    let pitm = child(meta, b"pitm")?;
-    if pitm.len() > 64 {
-        return None;
+fn primary_item(source: &mut impl Source, meta: Range<u64>) -> io::Result<Option<u32>> {
+    let Some(pitm) = child(source, meta, b"pitm")? else {
+        return Ok(None);
+    };
+    let len = pitm.end - pitm.start;
+    if !(6..=64).contains(&len) {
+        return Ok(None);
     }
-    let (header, rest) = pitm.split_at_checked(4)?;
-    Some(item_id(header[0], rest)?.0)
+    let mut bytes = [0; 8];
+    let field = &mut bytes[..len.min(8) as usize];
+    if !source.read_at(pitm.start, field)? {
+        return Ok(None);
+    }
+    Ok(item_id(field[0], &field[4..]).map(|(id, _)| id))
 }
 
 // Property indices include non-ispe children and start at one. The list of
@@ -81,37 +112,58 @@ fn associated_size(ipma: &[u8], primary: u32, sizes: &[(usize, Dimensions)]) -> 
     None
 }
 
-fn dimensions(data: &[u8]) -> Option<Dimensions> {
-    let meta = child(data, b"meta")?.get(4..)?;
-    let iprp = child(meta, b"iprp")?;
-    let properties = child(iprp, b"ipco")?;
-    let sizes: Vec<_> = boxes(properties)
-        .take(MAX_PROPERTY_INDEX)
-        .enumerate()
-        .filter(|(_, (kind, payload))| *kind == b"ispe" && (12..=64).contains(&payload.len()))
-        .map(|(index, (_, payload))| (index + 1, (Big.u32(&payload[4..]), Big.u32(&payload[8..]))))
-        .collect();
-    if sizes.is_empty() {
-        return None;
-    }
-
-    if let Some(primary) = primary_item(meta) {
-        let mut associations = boxes(iprp).filter(|(kind, _)| *kind == b"ipma");
-        if let Some(size) =
-            associations.find_map(|(_, payload)| associated_size(payload, primary, &sizes))
-        {
-            return Some(size);
+fn dimensions(source: &mut impl Source) -> io::Result<Option<Dimensions>> {
+    let Some(mut meta) = child(source, 0..source.length(), b"meta")? else {
+        return Ok(None);
+    };
+    meta.start = meta.start.saturating_add(4);
+    let Some(iprp) = child(source, meta.clone(), b"iprp")? else {
+        return Ok(None);
+    };
+    let Some(mut properties) = child(source, iprp.clone(), b"ipco")? else {
+        return Ok(None);
+    };
+    let mut sizes = Vec::new();
+    for index in 1..=MAX_PROPERTY_INDEX {
+        let Some(property) = next_box(source, &mut properties)? else {
+            break;
+        };
+        let p = property.payload;
+        if &property.kind == b"ispe" && (12..=64).contains(&(p.end - p.start)) {
+            if let Some(size) = source.field::<8>(p.start + 4)? {
+                sizes.push((index, (Big.u32(&size), Big.u32(&size[4..]))));
+            }
         }
     }
-    sizes
+    if sizes.is_empty() {
+        return Ok(None);
+    }
+
+    if let Some(primary) = primary_item(source, meta)? {
+        let mut children = iprp;
+        while let Some(property) = next_box(source, &mut children)? {
+            let p = property.payload;
+            let length = p.end - p.start;
+            if &property.kind == b"ipma" && length <= MAX_IPMA_BYTES as u64 {
+                let mut data = vec![0; length as usize];
+                if source.read_at(p.start, &mut data)? {
+                    if let Some(size) = associated_size(&data, primary, &sizes) {
+                        return Ok(Some(size));
+                    }
+                }
+            }
+        }
+    }
+    Ok(sizes
         .into_iter()
         .map(|(_, size)| size)
-        .max_by_key(|&(w, h)| u64::from(w) * u64::from(h))
+        .max_by_key(|&(w, h)| u64::from(w) * u64::from(h)))
 }
 
-pub(super) fn heif(data: &[u8], info: &mut ImageInfo) {
-    if let Some((width, height)) = dimensions(data) {
+pub(super) fn heif(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
+    if let Some((width, height)) = dimensions(source)? {
         info.width = positive(width.into());
         info.height = positive(height.into());
     }
+    Ok(())
 }

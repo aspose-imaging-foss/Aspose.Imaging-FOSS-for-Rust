@@ -1,4 +1,7 @@
-use super::{ByteOrder, ImageInfo};
+use super::{ByteOrder, ImageInfo, Source};
+
+use std::io;
+use std::ops::Range;
 
 const MAX_DATA_ELEMENTS: usize = 100_000;
 
@@ -32,74 +35,88 @@ impl TransferSyntax {
         }
     }
 
-    // Input begins immediately after the four-byte tag.
-    fn value(self, bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-        let (header, mut rest) = bytes.split_at_checked(4)?;
+    // Offset immediately follows the four-byte tag.
+    fn value(self, source: &mut impl Source, pos: u64) -> io::Result<Option<Range<u64>>> {
+        let Some(header) = source.field::<4>(pos)? else {
+            return Ok(None);
+        };
+        let mut start = pos + 4;
         let length = if self.implicit_vr {
-            self.order.u32(header)
+            self.order.u32(&header)
         } else if matches!(
             &header[..2],
             b"OB" | b"OW" | b"OF" | b"OD" | b"OL" | b"SQ" | b"UC" | b"UR" | b"UT" | b"UN"
         ) {
-            let (length, payload) = rest.split_at_checked(4)?;
-            rest = payload;
-            self.order.u32(length)
+            let Some(length) = source.field::<4>(start)? else {
+                return Ok(None);
+            };
+            start += 4;
+            self.order.u32(&length)
         } else {
             self.order.u16(&header[2..]).into()
         };
-        if length == u32::MAX {
-            return None;
+        if length == u32::MAX || u64::from(length) > source.length() - start {
+            return Ok(None);
         }
-        rest.split_at_checked(usize::try_from(length).ok()?)
+        Ok(Some(start..start + u64::from(length)))
     }
 }
 
-fn data_set(mut bytes: &[u8]) -> Option<(TransferSyntax, &[u8])> {
+fn data_set(source: &mut impl Source) -> io::Result<Option<(TransferSyntax, u64)>> {
     let mut syntax = EXPLICIT_LE;
-    // File Meta Information always uses explicit VR little endian.
-    while bytes.starts_with(&[2, 0]) {
-        let (tag, body) = bytes.split_at_checked(4)?;
-        let (value, rest) = EXPLICIT_LE.value(body)?;
-        if tag[2..] == [0x10, 0] {
-            if value.len() > 64 {
-                return None;
-            }
-            syntax = TransferSyntax::from_uid(value);
+    let mut pos = 132;
+    while let Some(tag) = source.field::<4>(pos)? {
+        if tag[..2] != [2, 0] {
+            return Ok(Some((syntax, pos)));
         }
-        bytes = rest;
+        let Some(value) = EXPLICIT_LE.value(source, pos + 4)? else {
+            break;
+        };
+        if tag[2..] == [0x10, 0] {
+            let mut uid = [0; 64];
+            let length = value.end - value.start;
+            if length > 64 || !source.read_at(value.start, &mut uid[..length as usize])? {
+                break;
+            }
+            syntax = TransferSyntax::from_uid(&uid[..length as usize]);
+        }
+        pos = value.end;
     }
-    Some((syntax, bytes))
+    Ok(None)
 }
 
-pub(super) fn dicom(data: &[u8], info: &mut ImageInfo) {
-    let Some((syntax, mut bytes)) = data_set(&data[132..]) else {
-        return;
+pub(super) fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
+    let Some((syntax, mut pos)) = data_set(source)? else {
+        return Ok(());
     };
     let mut rows = None;
     let mut columns = None;
     let mut bits = None;
 
     for _ in 0..MAX_DATA_ELEMENTS {
-        let Some((tag, body)) = bytes.split_at_checked(4) else {
+        let Some(tag) = source.field::<4>(pos)? else {
             break;
         };
-        let group = syntax.order.u16(tag);
+        let group = syntax.order.u16(&tag);
         let element = syntax.order.u16(&tag[2..]);
         if (group, element) == (0x7fe0, 0x0010) {
             break;
         }
-        let Some((value, rest)) = syntax.value(body) else {
+        let Some(value) = syntax.value(source, pos + 4)? else {
             break;
         };
-        bytes = rest;
-        if group == 0x0028 && value.len() == 2 {
+        pos = value.end;
+        if group == 0x0028 && value.end - value.start == 2 {
             let field = match element {
                 0x0010 => &mut rows,
                 0x0011 => &mut columns,
                 0x0100 => &mut bits,
                 _ => continue,
             };
-            *field = Some(u32::from(syntax.order.u16(value)));
+            let Some(bytes) = source.field::<2>(value.start)? else {
+                break;
+            };
+            *field = Some(u32::from(syntax.order.u16(&bytes)));
             // Zero counts as a field encountered, but is reported as unknown.
             if rows.is_some() && columns.is_some() && bits.is_some() {
                 break;
@@ -110,4 +127,5 @@ pub(super) fn dicom(data: &[u8], info: &mut ImageInfo) {
     info.width = columns.filter(|&n| n > 0);
     info.height = rows.filter(|&n| n > 0);
     info.bit_depth = bits.filter(|&n| n > 0);
+    Ok(())
 }

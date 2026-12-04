@@ -1,6 +1,8 @@
-use super::{four_bytes, le_u16, positive, ImageInfo};
+use super::{four_bytes, le_u16, positive, ImageInfo, Source};
 
-fn palette_len(flags: u8) -> usize {
+use std::io;
+
+fn palette_len(flags: u8) -> u64 {
     if flags & 0x80 == 0 {
         0
     } else {
@@ -8,44 +10,46 @@ fn palette_len(flags: u8) -> usize {
     }
 }
 
-fn after_sub_blocks(mut bytes: &[u8]) -> Option<&[u8]> {
-    loop {
-        let (&len, rest) = bytes.split_first()?;
-        if len == 0 {
-            return Some(rest);
-        }
-        bytes = rest.get(usize::from(len)..)?;
-    }
-}
-
-pub(super) fn gif(data: &[u8], info: &mut ImageInfo) {
+pub(super) fn gif(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
     if data.len() < 13 {
-        return;
+        return Ok(());
     }
     info.width = positive(le_u16(data, 6).into());
     info.height = positive(le_u16(data, 8).into());
-    let mut blocks = data.get(13 + palette_len(data[10])..);
+    let mut pos = 13 + palette_len(data[10]);
     let mut frames = 0i64;
-    while let Some((&tag, rest)) = blocks.and_then(|bytes| bytes.split_first()) {
-        let sub_blocks = match tag {
-            0x21 => rest.get(1..), // Skip the extension label.
-            0x2c if rest.len() >= 9 => {
-                // The descriptor counts even if the palette or pixel data is truncated.
+    'blocks: while let Some([tag]) = source.field(pos)? {
+        pos += 1;
+        match tag {
+            0x21 => pos = pos.saturating_add(1), // Extension label.
+            0x2c => {
+                let Some(descriptor) = source.field::<9>(pos)? else {
+                    break;
+                };
                 frames += 1;
-                rest.get(9 + palette_len(rest[8]) + 1..) // Skip the LZW code size as well.
+                pos = pos.saturating_add(10 + palette_len(descriptor[8])); // Includes LZW code size.
             }
             _ => break,
-        };
-        blocks = sub_blocks.and_then(after_sub_blocks);
+        }
+        loop {
+            let Some([length]) = source.field(pos)? else {
+                break 'blocks;
+            };
+            pos = pos.saturating_add(1 + u64::from(length));
+            if length == 0 {
+                break;
+            }
+        }
     }
     info.frame_count = positive(frames);
+    Ok(())
 }
 
 fn le_u24(data: &[u8], pos: usize) -> u32 {
     u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], 0])
 }
 
-pub(super) fn webp(data: &[u8], info: &mut ImageInfo) {
+pub(super) fn webp(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
     match data.get(12..16) {
         Some(b"VP8 ") if data.len() >= 30 && data[23..26] == [0x9d, 1, 0x2a] => {
             info.width = positive((le_u16(data, 26) & 0x3fff).into());
@@ -64,40 +68,42 @@ pub(super) fn webp(data: &[u8], info: &mut ImageInfo) {
             info.frame_count = if data[20] & 2 == 0 {
                 Some(1)
             } else {
-                animation_frames(data)
+                animation_frames(source, data)?
             };
         }
         _ => {}
     }
+    Ok(())
 }
 
-fn after_padded_payload(bytes: &[u8], size: u32) -> Option<&[u8]> {
-    let len = usize::try_from(size).ok()?;
-    bytes.get(len..)?.get(len % 2..)
-}
-
-fn animation_frames(data: &[u8]) -> Option<u32> {
-    let riff_size = usize::try_from(u32::from_le_bytes(four_bytes(data, 4))).ok()?;
-    let riff = data[8..].get(..riff_size)?;
-    let header_size = u32::from_le_bytes(four_bytes(data, 16));
-    if header_size < 10 {
-        return None;
+fn animation_frames(source: &mut impl Source, data: &[u8]) -> io::Result<Option<u32>> {
+    let end = 8 + u64::from(u32::from_le_bytes(four_bytes(data, 4)));
+    let header_size = u64::from(u32::from_le_bytes(four_bytes(data, 16)));
+    let mut pos = 20 + header_size + header_size % 2;
+    if end > source.length() || header_size < 10 || pos > end {
+        return Ok(None);
     }
-    // RIFF payload starts with WEBP, followed by the VP8X chunk header.
-    let mut chunks = after_padded_payload(riff.get(12..)?, header_size)?;
     let mut has_anim = false;
     let mut frames = 0i64;
-    while !chunks.is_empty() {
-        let header = chunks.get(..8)?;
-        let size = u32::from_le_bytes(four_bytes(header, 4));
-        chunks = after_padded_payload(&chunks[8..], size)?;
+    while pos < end {
+        if end - pos < 8 {
+            return Ok(None);
+        }
+        let Some(header) = source.field::<8>(pos)? else {
+            return Ok(None);
+        };
+        let size = u64::from(u32::from_le_bytes(four_bytes(&header, 4)));
+        pos += 8 + size + size % 2;
+        if pos > end {
+            return Ok(None);
+        }
         match &header[..4] {
-            b"ANIM" if has_anim || size != 6 => return None,
+            b"ANIM" if has_anim || size != 6 => return Ok(None),
             b"ANIM" => has_anim = true,
-            b"ANMF" if !has_anim || size < 24 => return None,
+            b"ANMF" if !has_anim || size < 24 => return Ok(None),
             b"ANMF" => frames += 1,
             _ => {}
         }
     }
-    positive(frames)
+    Ok(positive(frames))
 }

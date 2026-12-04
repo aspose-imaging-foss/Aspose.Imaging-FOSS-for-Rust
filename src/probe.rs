@@ -5,7 +5,8 @@ mod heif;
 mod photos;
 mod tiff;
 
-use crate::{detect_format, ImageFormat};
+use crate::{detect_format, input::Source, ImageFormat, SIGNATURE_LEN};
+use std::io;
 
 /// Image header metadata. Each numeric field is independently optional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +64,12 @@ impl ByteOrder {
 /// assert_eq!(icon.format, ImageFormat::Ico);
 /// assert_eq!((icon.width, icon.height, icon.frame_count), (Some(256), Some(32), Some(3)));
 /// ```
-pub fn probe(data: &[u8]) -> ImageInfo {
+pub fn probe(mut data: &[u8]) -> ImageInfo {
+    let header = &data[..data.len().min(SIGNATURE_LEN)];
+    parse(&mut data, header).expect("reading a byte slice cannot produce an I/O error")
+}
+
+pub(crate) fn parse(source: &mut impl Source, data: &[u8]) -> io::Result<ImageInfo> {
     let mut info = ImageInfo {
         format: detect_format(data),
         width: None,
@@ -72,14 +78,14 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         frame_count: None,
     };
     match info.format {
-        ImageFormat::Avif | ImageFormat::Heic => heif::heif(data, &mut info),
-        ImageFormat::Dicom => dicom::dicom(data, &mut info),
-        ImageFormat::Tiff => tiff::tiff(data, &mut info),
-        ImageFormat::DjVu => djvu::djvu(data, &mut info),
-        ImageFormat::Gif => animation::gif(data, &mut info),
-        ImageFormat::WebP => animation::webp(data, &mut info),
-        ImageFormat::Jpeg => photos::jpeg(data, &mut info),
-        ImageFormat::Png => photos::png(data, &mut info),
+        ImageFormat::Avif | ImageFormat::Heic => heif::heif(source, &mut info)?,
+        ImageFormat::Dicom => dicom::dicom(source, &mut info)?,
+        ImageFormat::Tiff => tiff::tiff(source, data, &mut info)?,
+        ImageFormat::DjVu => djvu::djvu(source, data, &mut info)?,
+        ImageFormat::Gif => animation::gif(source, data, &mut info)?,
+        ImageFormat::WebP => animation::webp(source, data, &mut info)?,
+        ImageFormat::Jpeg => photos::jpeg(source, &mut info)?,
+        ImageFormat::Png => photos::png(source, data, &mut info)?,
         // Detection already validated the complete little-endian DIB size at 14.
         ImageFormat::Bmp if data[14] == 12 && data.len() >= 26 => {
             info.width = positive(le_u16(data, 18).into());
@@ -129,5 +135,5 @@ pub fn probe(data: &[u8]) -> ImageInfo {
         }
         _ => {}
     }
-    info
+    Ok(info)
 }

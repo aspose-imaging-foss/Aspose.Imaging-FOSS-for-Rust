@@ -1,6 +1,13 @@
 //! Identify image formats and read metadata from their binary headers.
 
+mod input;
 mod probe;
+pub use input::{
+    detect_format_file, detect_format_reader, detect_format_seekable, probe_file, probe_reader,
+    probe_seekable,
+};
+
+const SIGNATURE_LEN: usize = 132;
 pub use probe::{probe, ImageInfo};
 
 /// A recognized image container. APNG uses the PNG signature.
@@ -33,7 +40,7 @@ pub enum ImageFormat {
 /// assert_eq!(detect_format(b"GIF89"), ImageFormat::Unknown);
 /// ```
 pub fn detect_format(data: &[u8]) -> ImageFormat {
-    let header = &data[..data.len().min(132)];
+    let header = &data[..data.len().min(SIGNATURE_LEN)];
     // The C# handlers are ordered: an earlier signature wins on ambiguous input.
     if header.starts_with(b"\x89PNG\r\n\x1a\n") {
         ImageFormat::Png
