@@ -20,6 +20,8 @@ Run `cargo test --locked` to test detection, truncated headers, overlapping sign
 | --- | --- |
 | JPEG | Dimensions and sample precision from the first start-of-frame marker, plus one frame. A deferred height is reported as `None`. |
 | PNG/APNG | Dimensions and bit depth from IHDR. A complete acTL before the first IDAT supplies the declared frame count. Reaching IDAT first indicates one frame. |
+| GIF | Logical screen dimensions and the count of complete image descriptors encountered. A descriptor counts even when its image data is truncated. |
+| WebP | Dimensions from VP8, VP8L or VP8X. Static images report one frame. Animated WebP reports a count when the declared RIFF is complete and contains a valid animation header and frame chunks. |
 | BMP | Dimensions, bit count and one frame. Supports OS/2 core headers and top-down bitmaps. |
 | ICO | First entry dimensions and bit depth, plus the declared image count. A zero dimension byte represents 256 pixels. |
 | PSD | Dimensions, bits per channel and one frame. |
@@ -35,7 +37,7 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 1. Format detection (complete) | Cargo library, public format enum and byte-slice detector for all 14 formats | Match C# on signatures, prefixes, ambiguous inputs and ISO brand boundaries. |
 | 2. Fixed-layout metadata (complete) | In-memory probe and image info for BMP, ICO, PSD, EMF and WMF | Match dimensions, bit depth, counts and unavailable fields across header variants. |
 | 3. JPEG and PNG/APNG (complete) | JPEG frame headers and PNG chunks | Verify progressive JPEG, deferred height, static PNG and APNG frame counts. |
-| 4. GIF and WebP | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
+| 4. GIF and WebP (complete) | GIF block traversal and WebP bitstream and animation headers | Match static, animated and truncated inputs, including RIFF padding. |
 | 5. TIFF and DjVu | TIFF image directories and DjVu document pages | Verify both TIFF byte orders, cyclic offsets, bundled and indirect documents. |
 | 6. DICOM | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
 | 7. AVIF and HEIC | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |

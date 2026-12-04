@@ -139,6 +139,6 @@ fn wmf_scales_flipped_bounds_and_checks_units_per_inch() {
 
 #[test]
 fn other_formats_keep_their_identity() {
-    assert_eq!(probe(b"GIF89a"), empty(ImageFormat::Gif));
+    assert_eq!(probe(b"II*\0"), empty(ImageFormat::Tiff));
     assert_eq!(probe(&[]), empty(ImageFormat::Unknown));
 }
