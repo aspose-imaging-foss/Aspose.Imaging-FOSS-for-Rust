@@ -51,6 +51,31 @@ fn metadata(path: &Path) -> io::Result<ImageInfo> {
 }
 ```
 
+## Asynchronous I/O
+
+Enable the optional Cargo feature `async` to use Tokio readers and files. The default build has no external dependencies. The async functions return futures with the same results and I/O errors as their synchronous counterparts.
+
+| Input | Detect format | Read metadata |
+| --- | --- | --- |
+| File path on a Tokio runtime | `detect_format_file_async` | `probe_file_async` |
+| `AsyncRead + AsyncSeek + Unpin` | `detect_format_seekable_async` | `probe_seekable_async` |
+| `AsyncRead + Unpin` | `detect_format_reader_async` | `probe_reader_async` |
+
+Seekable probes start at offset zero and skip image payloads. Forward-only probes buffer the remaining stream from its current position to EOF. Format detection reads up to 132 bytes.
+
+```rust
+use aspose_imaging_foss::{probe_file_async, ImageInfo};
+use std::{io, path::Path};
+
+async fn metadata(path: &Path) -> io::Result<ImageInfo> {
+    probe_file_async(path).await
+}
+```
+
+Dropping the future cancels the probe. Dropping it before the first poll leaves the reader untouched. After polling, the caller retains ownership of the reader and any bytes already consumed stay consumed. A filesystem operation already submitted to Tokio may finish after cancellation.
+
+Run `cargo test --locked --features async` for the async and synchronous APIs, and `cargo test --locked --no-default-features` for the standalone synchronous build.
+
 ## Porting milestones
 
 Each stage is reviewed separately. Metadata stages use the C# implementation as the reference for missing fields and partially readable headers.
@@ -65,5 +90,5 @@ Each stage is reviewed separately. Metadata stages use the C# implementation as 
 | 6. DICOM (complete) | Transfer syntax, Rows, Columns and Bits Allocated | Cover implicit and explicit VR, both supported byte orders and stopping at Pixel Data. |
 | 7. AVIF and HEIC (complete) | Primary item selection and bounded ISO box traversal | Verify property associations, fallback dimensions and 64-bit box sizes. |
 | 8. Synchronous I/O (complete) | Paths, seekable readers and forward-only streams | Handle short reads, propagate I/O errors and skip large payloads on seekable inputs. |
-| 9. Asynchronous I/O | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
+| 9. Asynchronous I/O (complete) | Optional async file and stream API | Verify cancellation, partial reads and ownership of borrowed resources. Test the synchronous crate with the async feature disabled. |
 | 10. Release verification | CI and Cargo package validation | Install the packaged crate in a consumer project and compare detection and all metadata fields against C# on the shared corpus. |

@@ -6,7 +6,7 @@ use std::io;
 const MAX_IFDS: u32 = 65_536;
 
 impl ByteOrder {
-    fn first_value(self, source: &mut impl Source, entry: &[u8]) -> io::Result<Option<u32>> {
+    async fn first_value(self, source: &mut impl Source, entry: &[u8]) -> io::Result<Option<u32>> {
         let size = match self.u16(&entry[2..]) {
             3 => 2,
             4 => 4,
@@ -21,7 +21,10 @@ impl ByteOrder {
         let bytes = if count <= 4 / size {
             field
         } else {
-            if !source.read_at(self.u32(field).into(), &mut external[..size as usize])? {
+            if !source
+                .read_at(self.u32(field).into(), &mut external[..size as usize])
+                .await?
+            {
                 return Ok(None);
             }
             &external
@@ -35,7 +38,11 @@ impl ByteOrder {
     }
 }
 
-pub(super) fn tiff(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
+pub(super) async fn tiff(
+    source: &mut impl Source,
+    data: &[u8],
+    info: &mut ImageInfo,
+) -> io::Result<()> {
     let order = if data[0] == b'M' {
         ByteOrder::Big
     } else {
@@ -51,13 +58,13 @@ pub(super) fn tiff(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) 
     let mut pages = 0;
     while offset != 0 && pages < MAX_IFDS && visited.insert(offset) {
         let pos = u64::from(offset);
-        let Some(count) = source.field::<2>(pos)? else {
+        let Some(count) = source.field::<2>(pos).await? else {
             break;
         };
         let count = u64::from(order.u16(&count));
         if pages == 0 {
             for i in 0..count {
-                let Some(entry) = source.field::<12>(pos + 2 + i * 12)? else {
+                let Some(entry) = source.field::<12>(pos + 2 + i * 12).await? else {
                     break;
                 };
                 let field = match order.u16(&entry) {
@@ -66,11 +73,11 @@ pub(super) fn tiff(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) 
                     258 => &mut info.bit_depth,
                     _ => continue,
                 };
-                *field = order.first_value(source, &entry)?;
+                *field = order.first_value(source, &entry).await?;
             }
         }
         pages += 1;
-        let Some(next) = source.field::<4>(pos + 2 + count * 12)? else {
+        let Some(next) = source.field::<4>(pos + 2 + count * 12).await? else {
             break;
         };
         offset = order.u32(&next);

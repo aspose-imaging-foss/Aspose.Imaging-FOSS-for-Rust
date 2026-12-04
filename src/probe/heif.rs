@@ -13,18 +13,18 @@ struct IsoBox {
     payload: Range<u64>,
 }
 
-fn next_box(source: &mut impl Source, region: &mut Range<u64>) -> io::Result<Option<IsoBox>> {
+async fn next_box(source: &mut impl Source, region: &mut Range<u64>) -> io::Result<Option<IsoBox>> {
     let remaining = region.end.saturating_sub(region.start);
     if remaining < 8 {
         return Ok(None);
     }
-    let Some(header) = source.field::<8>(region.start)? else {
+    let Some(header) = source.field::<8>(region.start).await? else {
         return Ok(None);
     };
     let (size, header_len) = match Big.u32(&header) {
         0 => (remaining, 8),
         1 if remaining >= 16 => {
-            let Some(size) = source.field(region.start + 8)? else {
+            let Some(size) = source.field(region.start + 8).await? else {
                 return Ok(None);
             };
             (u64::from_be_bytes(size), 16)
@@ -43,12 +43,12 @@ fn next_box(source: &mut impl Source, region: &mut Range<u64>) -> io::Result<Opt
     }))
 }
 
-fn child(
+async fn child(
     source: &mut impl Source,
     mut region: Range<u64>,
     kind: &[u8; 4],
 ) -> io::Result<Option<Range<u64>>> {
-    while let Some(child) = next_box(source, &mut region)? {
+    while let Some(child) = next_box(source, &mut region).await? {
         if &child.kind == kind {
             return Ok(Some(child.payload));
         }
@@ -66,8 +66,8 @@ fn item_id(version: u8, bytes: &[u8]) -> Option<(u32, &[u8])> {
     }
 }
 
-fn primary_item(source: &mut impl Source, meta: Range<u64>) -> io::Result<Option<u32>> {
-    let Some(pitm) = child(source, meta, b"pitm")? else {
+async fn primary_item(source: &mut impl Source, meta: Range<u64>) -> io::Result<Option<u32>> {
+    let Some(pitm) = child(source, meta, b"pitm").await? else {
         return Ok(None);
     };
     let len = pitm.end - pitm.start;
@@ -76,7 +76,7 @@ fn primary_item(source: &mut impl Source, meta: Range<u64>) -> io::Result<Option
     }
     let mut bytes = [0; 8];
     let field = &mut bytes[..len.min(8) as usize];
-    if !source.read_at(pitm.start, field)? {
+    if !source.read_at(pitm.start, field).await? {
         return Ok(None);
     }
     Ok(item_id(field[0], &field[4..]).map(|(id, _)| id))
@@ -112,25 +112,25 @@ fn associated_size(ipma: &[u8], primary: u32, sizes: &[(usize, Dimensions)]) -> 
     None
 }
 
-fn dimensions(source: &mut impl Source) -> io::Result<Option<Dimensions>> {
-    let Some(mut meta) = child(source, 0..source.length(), b"meta")? else {
+async fn dimensions(source: &mut impl Source) -> io::Result<Option<Dimensions>> {
+    let Some(mut meta) = child(source, 0..source.length(), b"meta").await? else {
         return Ok(None);
     };
     meta.start = meta.start.saturating_add(4);
-    let Some(iprp) = child(source, meta.clone(), b"iprp")? else {
+    let Some(iprp) = child(source, meta.clone(), b"iprp").await? else {
         return Ok(None);
     };
-    let Some(mut properties) = child(source, iprp.clone(), b"ipco")? else {
+    let Some(mut properties) = child(source, iprp.clone(), b"ipco").await? else {
         return Ok(None);
     };
     let mut sizes = Vec::new();
     for index in 1..=MAX_PROPERTY_INDEX {
-        let Some(property) = next_box(source, &mut properties)? else {
+        let Some(property) = next_box(source, &mut properties).await? else {
             break;
         };
         let p = property.payload;
         if &property.kind == b"ispe" && (12..=64).contains(&(p.end - p.start)) {
-            if let Some(size) = source.field::<8>(p.start + 4)? {
+            if let Some(size) = source.field::<8>(p.start + 4).await? {
                 sizes.push((index, (Big.u32(&size), Big.u32(&size[4..]))));
             }
         }
@@ -139,14 +139,14 @@ fn dimensions(source: &mut impl Source) -> io::Result<Option<Dimensions>> {
         return Ok(None);
     }
 
-    if let Some(primary) = primary_item(source, meta)? {
+    if let Some(primary) = primary_item(source, meta).await? {
         let mut children = iprp;
-        while let Some(property) = next_box(source, &mut children)? {
+        while let Some(property) = next_box(source, &mut children).await? {
             let p = property.payload;
             let length = p.end - p.start;
             if &property.kind == b"ipma" && length <= MAX_IPMA_BYTES as u64 {
                 let mut data = vec![0; length as usize];
-                if source.read_at(p.start, &mut data)? {
+                if source.read_at(p.start, &mut data).await? {
                     if let Some(size) = associated_size(&data, primary, &sizes) {
                         return Ok(Some(size));
                     }
@@ -160,8 +160,8 @@ fn dimensions(source: &mut impl Source) -> io::Result<Option<Dimensions>> {
         .max_by_key(|&(w, h)| u64::from(w) * u64::from(h)))
 }
 
-pub(super) fn heif(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
-    if let Some((width, height)) = dimensions(source)? {
+pub(super) async fn heif(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
+    if let Some((width, height)) = dimensions(source).await? {
         info.width = positive(width.into());
         info.height = positive(height.into());
     }

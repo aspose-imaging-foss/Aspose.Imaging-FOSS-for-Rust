@@ -1,10 +1,10 @@
 use super::{four_bytes, positive, ImageInfo, Source};
 use std::io;
 
-pub(super) fn jpeg(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
+pub(super) async fn jpeg(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
     let mut pos = 2;
     let mut prefix = false;
-    while let Some([byte]) = source.field(pos)? {
+    while let Some([byte]) = source.field(pos).await? {
         pos += 1;
         if byte == 0xff {
             prefix = true;
@@ -17,7 +17,7 @@ pub(super) fn jpeg(source: &mut impl Source, info: &mut ImageInfo) -> io::Result
         if matches!(byte, 0x01 | 0xd0..=0xd9) {
             continue;
         }
-        let Some(length) = source.field(pos)? else {
+        let Some(length) = source.field(pos).await? else {
             break;
         };
         let length = u16::from_be_bytes(length);
@@ -25,7 +25,7 @@ pub(super) fn jpeg(source: &mut impl Source, info: &mut ImageInfo) -> io::Result
             break;
         }
         if matches!(byte, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            let Some([depth, h1, h2, w1, w2]) = source.field(pos + 2)? else {
+            let Some([depth, h1, h2, w1, w2]) = source.field(pos + 2).await? else {
                 break;
             };
             info.bit_depth = positive(depth.into());
@@ -39,7 +39,11 @@ pub(super) fn jpeg(source: &mut impl Source, info: &mut ImageInfo) -> io::Result
     Ok(())
 }
 
-pub(super) fn png(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
+pub(super) async fn png(
+    source: &mut impl Source,
+    data: &[u8],
+    info: &mut ImageInfo,
+) -> io::Result<()> {
     if data.len() < 25 || data[8..16] != *b"\0\0\0\rIHDR" {
         return Ok(());
     }
@@ -47,7 +51,7 @@ pub(super) fn png(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -
     info.height = positive(u32::from_be_bytes(four_bytes(data, 20)).into());
     info.bit_depth = positive(data[24].into());
     let mut pos = 33;
-    while let Some(chunk) = source.field::<8>(pos)? {
+    while let Some(chunk) = source.field::<8>(pos).await? {
         let kind = &chunk[4..];
         if kind == b"IDAT" {
             info.frame_count = Some(1);
@@ -60,7 +64,7 @@ pub(super) fn png(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -
         }
         if kind == b"acTL" {
             if length == 8 {
-                if let Some(count) = source.field(payload)? {
+                if let Some(count) = source.field(payload).await? {
                     info.frame_count = positive(u32::from_be_bytes(count).into());
                 }
             }

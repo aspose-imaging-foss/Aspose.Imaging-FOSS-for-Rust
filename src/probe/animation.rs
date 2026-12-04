@@ -10,7 +10,11 @@ fn palette_len(flags: u8) -> u64 {
     }
 }
 
-pub(super) fn gif(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
+pub(super) async fn gif(
+    source: &mut impl Source,
+    data: &[u8],
+    info: &mut ImageInfo,
+) -> io::Result<()> {
     if data.len() < 13 {
         return Ok(());
     }
@@ -18,12 +22,12 @@ pub(super) fn gif(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -
     info.height = positive(le_u16(data, 8).into());
     let mut pos = 13 + palette_len(data[10]);
     let mut frames = 0i64;
-    'blocks: while let Some([tag]) = source.field(pos)? {
+    'blocks: while let Some([tag]) = source.field(pos).await? {
         pos += 1;
         match tag {
             0x21 => pos = pos.saturating_add(1), // Extension label.
             0x2c => {
-                let Some(descriptor) = source.field::<9>(pos)? else {
+                let Some(descriptor) = source.field::<9>(pos).await? else {
                     break;
                 };
                 frames += 1;
@@ -32,7 +36,7 @@ pub(super) fn gif(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -
             _ => break,
         }
         loop {
-            let Some([length]) = source.field(pos)? else {
+            let Some([length]) = source.field(pos).await? else {
                 break 'blocks;
             };
             pos = pos.saturating_add(1 + u64::from(length));
@@ -49,7 +53,11 @@ fn le_u24(data: &[u8], pos: usize) -> u32 {
     u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], 0])
 }
 
-pub(super) fn webp(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) -> io::Result<()> {
+pub(super) async fn webp(
+    source: &mut impl Source,
+    data: &[u8],
+    info: &mut ImageInfo,
+) -> io::Result<()> {
     match data.get(12..16) {
         Some(b"VP8 ") if data.len() >= 30 && data[23..26] == [0x9d, 1, 0x2a] => {
             info.width = positive((le_u16(data, 26) & 0x3fff).into());
@@ -68,7 +76,7 @@ pub(super) fn webp(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) 
             info.frame_count = if data[20] & 2 == 0 {
                 Some(1)
             } else {
-                animation_frames(source, data)?
+                animation_frames(source, data).await?
             };
         }
         _ => {}
@@ -76,7 +84,7 @@ pub(super) fn webp(source: &mut impl Source, data: &[u8], info: &mut ImageInfo) 
     Ok(())
 }
 
-fn animation_frames(source: &mut impl Source, data: &[u8]) -> io::Result<Option<u32>> {
+async fn animation_frames(source: &mut impl Source, data: &[u8]) -> io::Result<Option<u32>> {
     let end = 8 + u64::from(u32::from_le_bytes(four_bytes(data, 4)));
     let header_size = u64::from(u32::from_le_bytes(four_bytes(data, 16)));
     let mut pos = 20 + header_size + header_size % 2;
@@ -89,7 +97,7 @@ fn animation_frames(source: &mut impl Source, data: &[u8]) -> io::Result<Option<
         if end - pos < 8 {
             return Ok(None);
         }
-        let Some(header) = source.field::<8>(pos)? else {
+        let Some(header) = source.field::<8>(pos).await? else {
             return Ok(None);
         };
         let size = u64::from(u32::from_le_bytes(four_bytes(&header, 4)));

@@ -66,10 +66,11 @@ impl ByteOrder {
 /// ```
 pub fn probe(mut data: &[u8]) -> ImageInfo {
     let header = &data[..data.len().min(SIGNATURE_LEN)];
-    parse(&mut data, header).expect("reading a byte slice cannot produce an I/O error")
+    crate::input::complete_sync(parse(&mut data, header))
+        .expect("reading a byte slice cannot produce an I/O error")
 }
 
-pub(crate) fn parse(source: &mut impl Source, data: &[u8]) -> io::Result<ImageInfo> {
+pub(crate) async fn parse(source: &mut impl Source, data: &[u8]) -> io::Result<ImageInfo> {
     let mut info = ImageInfo {
         format: detect_format(data),
         width: None,
@@ -78,14 +79,14 @@ pub(crate) fn parse(source: &mut impl Source, data: &[u8]) -> io::Result<ImageIn
         frame_count: None,
     };
     match info.format {
-        ImageFormat::Avif | ImageFormat::Heic => heif::heif(source, &mut info)?,
-        ImageFormat::Dicom => dicom::dicom(source, &mut info)?,
-        ImageFormat::Tiff => tiff::tiff(source, data, &mut info)?,
-        ImageFormat::DjVu => djvu::djvu(source, data, &mut info)?,
-        ImageFormat::Gif => animation::gif(source, data, &mut info)?,
-        ImageFormat::WebP => animation::webp(source, data, &mut info)?,
-        ImageFormat::Jpeg => photos::jpeg(source, &mut info)?,
-        ImageFormat::Png => photos::png(source, data, &mut info)?,
+        ImageFormat::Avif | ImageFormat::Heic => heif::heif(source, &mut info).await?,
+        ImageFormat::Dicom => dicom::dicom(source, &mut info).await?,
+        ImageFormat::Tiff => tiff::tiff(source, data, &mut info).await?,
+        ImageFormat::DjVu => djvu::djvu(source, data, &mut info).await?,
+        ImageFormat::Gif => animation::gif(source, data, &mut info).await?,
+        ImageFormat::WebP => animation::webp(source, data, &mut info).await?,
+        ImageFormat::Jpeg => photos::jpeg(source, &mut info).await?,
+        ImageFormat::Png => photos::png(source, data, &mut info).await?,
         // Detection already validated the complete little-endian DIB size at 14.
         ImageFormat::Bmp if data[14] == 12 && data.len() >= 26 => {
             info.width = positive(le_u16(data, 18).into());

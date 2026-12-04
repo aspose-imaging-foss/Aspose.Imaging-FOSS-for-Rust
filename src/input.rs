@@ -1,8 +1,11 @@
 //! Synchronous file and reader entry points.
 use crate::{detect_format, probe, ImageFormat, ImageInfo, SIGNATURE_LEN};
 use std::fs::File;
+use std::future::Future;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
 fn fill(reader: &mut (impl Read + ?Sized), buf: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
@@ -49,30 +52,59 @@ pub fn probe_file(path: impl AsRef<Path>) -> io::Result<ImageInfo> {
 
 /// Probe from offset zero using random access. The final reader position is unspecified.
 pub fn probe_seekable<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<ImageInfo> {
-    reader.rewind()?;
+    complete_sync(probe_from_seekable(&mut Blocking(reader)))
+}
+
+// The slice and Blocking adapters perform all their work in the calling thread.
+// Their futures always finish on the first poll, including inside an async runtime.
+pub(crate) fn complete_sync<T>(future: impl Future<Output = T>) -> T {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => unreachable!("synchronous input cannot suspend"),
+    }
+}
+
+pub(crate) trait SeekInput {
+    async fn seek(&mut self, to: SeekFrom) -> io::Result<u64>;
+    async fn fill(&mut self, bytes: &mut [u8]) -> io::Result<usize>;
+}
+
+struct Blocking<'a, R: ?Sized>(&'a mut R);
+
+impl<R: Read + Seek + ?Sized> SeekInput for Blocking<'_, R> {
+    async fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+    async fn fill(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        fill(self.0, bytes)
+    }
+}
+
+pub(crate) async fn probe_from_seekable(reader: &mut impl SeekInput) -> io::Result<ImageInfo> {
+    reader.seek(SeekFrom::Start(0)).await?;
     let mut header = [0; SIGNATURE_LEN];
-    let n = fill(reader, &mut header)?;
+    let n = reader.fill(&mut header).await?;
     if n < header.len() {
         return Ok(probe(&header[..n]));
     }
-    let len = reader.seek(SeekFrom::End(0))?;
+    let len = reader.seek(SeekFrom::End(0)).await?;
     let mut source = SeekSource {
         reader,
         len,
         position: len,
         header: &header,
     };
-    crate::probe::parse(&mut source, &header)
+    crate::probe::parse(&mut source, &header).await
 }
 
 pub(crate) trait Source {
     fn length(&self) -> u64;
     /// Return false for a truncated field. Preserve errors reported by the underlying reader.
-    fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool>;
+    async fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool>;
 
-    fn field<const N: usize>(&mut self, offset: u64) -> io::Result<Option<[u8; N]>> {
+    async fn field<const N: usize>(&mut self, offset: u64) -> io::Result<Option<[u8; N]>> {
         let mut bytes = [0; N];
-        Ok(self.read_at(offset, &mut bytes)?.then_some(bytes))
+        Ok(self.read_at(offset, &mut bytes).await?.then_some(bytes))
     }
 }
 
@@ -80,7 +112,7 @@ impl Source for &[u8] {
     fn length(&self) -> u64 {
         self.len() as u64
     }
-    fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool> {
+    async fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool> {
         let Some(field) = usize::try_from(offset)
             .ok()
             .and_then(|n| self.get(n..))
@@ -100,11 +132,11 @@ struct SeekSource<'a, R: ?Sized> {
     header: &'a [u8],
 }
 
-impl<R: Read + Seek + ?Sized> Source for SeekSource<'_, R> {
+impl<R: SeekInput> Source for SeekSource<'_, R> {
     fn length(&self) -> u64 {
         self.len
     }
-    fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool> {
+    async fn read_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<bool> {
         if offset > self.len || bytes.len() as u64 > self.len - offset {
             return Ok(false);
         }
@@ -115,9 +147,9 @@ impl<R: Read + Seek + ?Sized> Source for SeekSource<'_, R> {
             }
         }
         if self.position != offset {
-            self.position = self.reader.seek(SeekFrom::Start(offset))?;
+            self.position = self.reader.seek(SeekFrom::Start(offset)).await?;
         }
-        let n = fill(self.reader, bytes)?;
+        let n = self.reader.fill(bytes).await?;
         self.position += n as u64;
         Ok(n == bytes.len())
     }

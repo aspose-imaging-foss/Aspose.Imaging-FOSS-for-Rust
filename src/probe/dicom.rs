@@ -36,8 +36,8 @@ impl TransferSyntax {
     }
 
     // Offset immediately follows the four-byte tag.
-    fn value(self, source: &mut impl Source, pos: u64) -> io::Result<Option<Range<u64>>> {
-        let Some(header) = source.field::<4>(pos)? else {
+    async fn value(self, source: &mut impl Source, pos: u64) -> io::Result<Option<Range<u64>>> {
+        let Some(header) = source.field::<4>(pos).await? else {
             return Ok(None);
         };
         let mut start = pos + 4;
@@ -47,7 +47,7 @@ impl TransferSyntax {
             &header[..2],
             b"OB" | b"OW" | b"OF" | b"OD" | b"OL" | b"SQ" | b"UC" | b"UR" | b"UT" | b"UN"
         ) {
-            let Some(length) = source.field::<4>(start)? else {
+            let Some(length) = source.field::<4>(start).await? else {
                 return Ok(None);
             };
             start += 4;
@@ -62,20 +62,24 @@ impl TransferSyntax {
     }
 }
 
-fn data_set(source: &mut impl Source) -> io::Result<Option<(TransferSyntax, u64)>> {
+async fn data_set(source: &mut impl Source) -> io::Result<Option<(TransferSyntax, u64)>> {
     let mut syntax = EXPLICIT_LE;
     let mut pos = 132;
-    while let Some(tag) = source.field::<4>(pos)? {
+    while let Some(tag) = source.field::<4>(pos).await? {
         if tag[..2] != [2, 0] {
             return Ok(Some((syntax, pos)));
         }
-        let Some(value) = EXPLICIT_LE.value(source, pos + 4)? else {
+        let Some(value) = EXPLICIT_LE.value(source, pos + 4).await? else {
             break;
         };
         if tag[2..] == [0x10, 0] {
             let mut uid = [0; 64];
             let length = value.end - value.start;
-            if length > 64 || !source.read_at(value.start, &mut uid[..length as usize])? {
+            if length > 64
+                || !source
+                    .read_at(value.start, &mut uid[..length as usize])
+                    .await?
+            {
                 break;
             }
             syntax = TransferSyntax::from_uid(&uid[..length as usize]);
@@ -85,8 +89,8 @@ fn data_set(source: &mut impl Source) -> io::Result<Option<(TransferSyntax, u64)
     Ok(None)
 }
 
-pub(super) fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
-    let Some((syntax, mut pos)) = data_set(source)? else {
+pub(super) async fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Result<()> {
+    let Some((syntax, mut pos)) = data_set(source).await? else {
         return Ok(());
     };
     let mut rows = None;
@@ -94,7 +98,7 @@ pub(super) fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Resul
     let mut bits = None;
 
     for _ in 0..MAX_DATA_ELEMENTS {
-        let Some(tag) = source.field::<4>(pos)? else {
+        let Some(tag) = source.field::<4>(pos).await? else {
             break;
         };
         let group = syntax.order.u16(&tag);
@@ -102,7 +106,7 @@ pub(super) fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Resul
         if (group, element) == (0x7fe0, 0x0010) {
             break;
         }
-        let Some(value) = syntax.value(source, pos + 4)? else {
+        let Some(value) = syntax.value(source, pos + 4).await? else {
             break;
         };
         pos = value.end;
@@ -113,7 +117,7 @@ pub(super) fn dicom(source: &mut impl Source, info: &mut ImageInfo) -> io::Resul
                 0x0100 => &mut bits,
                 _ => continue,
             };
-            let Some(bytes) = source.field::<2>(value.start)? else {
+            let Some(bytes) = source.field::<2>(value.start).await? else {
                 break;
             };
             *field = Some(u32::from(syntax.order.u16(&bytes)));

@@ -1,5 +1,13 @@
 //! Identify image formats and read metadata from their binary headers.
 
+#[cfg(feature = "async")]
+mod async_input;
+#[cfg(feature = "async")]
+pub use async_input::{
+    detect_format_file_async, detect_format_reader_async, detect_format_seekable_async,
+    probe_file_async, probe_reader_async, probe_seekable_async,
+};
+
 mod input;
 mod probe;
 pub use input::{
